@@ -19,7 +19,12 @@ pub struct BarElement1D {
 impl BarElement1D {
     /// Create a new 1D bar element.
     pub fn new(e: f64, a: f64, length: f64, node_i: usize, node_j: usize) -> Self {
-        Self { e, a, length, nodes: [node_i, node_j] }
+        Self {
+            e,
+            a,
+            length,
+            nodes: [node_i, node_j],
+        }
     }
 
     /// Element stiffness: k = EA/L
@@ -62,7 +67,10 @@ pub struct FemAssembler1D {
 impl FemAssembler1D {
     /// Create a new assembler with a given number of nodes.
     pub fn new(num_nodes: usize) -> Self {
-        Self { num_nodes, elements: Vec::new() }
+        Self {
+            num_nodes,
+            elements: Vec::new(),
+        }
     }
 
     /// Add an element.
@@ -131,13 +139,10 @@ impl FemAssembler1D {
 
     /// Solve the FEM system for displacements.
     /// Returns the full displacement vector (including zeros at fixed nodes).
-    pub fn solve(
-        &self,
-        forces: &[f64],
-        fixed_nodes: &[usize],
-    ) -> Option<Vec<f64>> {
+    pub fn solve(&self, forces: &[f64], fixed_nodes: &[usize]) -> Option<Vec<f64>> {
         let k_global = self.assemble_global_stiffness();
-        let (k_red, f_red, free_dofs) = self.apply_boundary_conditions(&k_global, forces, fixed_nodes);
+        let (k_red, f_red, free_dofs) =
+            self.apply_boundary_conditions(&k_global, forces, fixed_nodes);
 
         // Solve K_red * u_red = f_red
         let u_red = k_red.lu().solve(&nalgebra::DVector::from_vec(f_red))?;
@@ -153,28 +158,30 @@ impl FemAssembler1D {
 
     /// Compute element stresses from the full displacement vector.
     pub fn element_stresses(&self, displacements: &[f64]) -> Vec<f64> {
-        self.elements.iter().map(|elem| {
-            let ui = displacements[elem.nodes[0]];
-            let uj = displacements[elem.nodes[1]];
-            elem.axial_stress(ui, uj)
-        }).collect()
+        self.elements
+            .iter()
+            .map(|elem| {
+                let ui = displacements[elem.nodes[0]];
+                let uj = displacements[elem.nodes[1]];
+                elem.axial_stress(ui, uj)
+            })
+            .collect()
     }
 
     /// Compute total strain energy.
     pub fn total_strain_energy(&self, displacements: &[f64]) -> f64 {
-        self.elements.iter().map(|elem| {
-            let ui = displacements[elem.nodes[0]];
-            let uj = displacements[elem.nodes[1]];
-            elem.strain_energy(ui, uj)
-        }).sum()
+        self.elements
+            .iter()
+            .map(|elem| {
+                let ui = displacements[elem.nodes[0]];
+                let uj = displacements[elem.nodes[1]];
+                elem.strain_energy(ui, uj)
+            })
+            .sum()
     }
 
     /// Verify equilibrium: K * u = F (external force check).
-    pub fn check_equilibrium(
-        &self,
-        displacements: &[f64],
-        forces: &[f64],
-    ) -> f64 {
+    pub fn check_equilibrium(&self, displacements: &[f64], forces: &[f64]) -> f64 {
         let k = self.assemble_global_stiffness();
         let u = nalgebra::DVector::from_vec(displacements.to_vec());
         let f = nalgebra::DVector::from_vec(forces.to_vec());

@@ -30,7 +30,14 @@ impl MohrCircle {
         let tau_max = radius;
         let theta_p = 0.5 * (2.0 * txy).atan2(sxx - syy);
 
-        Self { center, radius, sigma1, sigma2, tau_max, theta_p }
+        Self {
+            center,
+            radius,
+            sigma1,
+            sigma2,
+            tau_max,
+            theta_p,
+        }
     }
 
     /// Construct from a 3D stress tensor (uses in-plane components).

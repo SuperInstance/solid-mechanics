@@ -47,7 +47,9 @@ pub struct Tresca {
 impl Tresca {
     /// Create from tensile yield stress: τ_y = σ_y / 2.
     pub fn from_tensile(yield_stress: f64) -> Self {
-        Self { yield_stress_shear: yield_stress / 2.0 }
+        Self {
+            yield_stress_shear: yield_stress / 2.0,
+        }
     }
 
     /// Create from shear yield stress directly.

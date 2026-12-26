@@ -1,7 +1,7 @@
 //! Energy methods — strain energy, Castigliano's theorem.
 
 use crate::constitutive::HookeIsotropic;
-use crate::tensor::{StressTensor, StrainTensor};
+use crate::tensor::{StrainTensor, StressTensor};
 
 /// Strain energy calculations.
 pub struct StrainEnergy;

@@ -29,7 +29,12 @@ pub enum BeamLoad {
 impl EulerBernoulliBeam {
     /// Create a new simply-supported beam.
     pub fn new(e: f64, i: f64, length: f64) -> Self {
-        Self { e, i, length, loads: Vec::new() }
+        Self {
+            e,
+            i,
+            length,
+            loads: Vec::new(),
+        }
     }
 
     /// Flexural rigidity EI.

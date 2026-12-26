@@ -12,20 +12,20 @@
 //! - **plane**: Plane stress and plane strain
 //! - **energy**: Energy methods (strain energy, Castigliano's theorem)
 
-pub mod tensor;
-pub mod constitutive;
-pub mod mohr;
 pub mod beam;
-pub mod fem;
-pub mod yield_criteria;
-pub mod plane;
+pub mod constitutive;
 pub mod energy;
+pub mod fem;
+pub mod mohr;
+pub mod plane;
+pub mod tensor;
+pub mod yield_criteria;
 
-pub use tensor::{StressTensor, StrainTensor};
-pub use constitutive::{HookeIsotropic, ElasticityTensor};
-pub use mohr::MohrCircle;
 pub use beam::EulerBernoulliBeam;
-pub use fem::{BarElement1D, FemAssembler1D};
-pub use yield_criteria::{VonMises, Tresca};
-pub use plane::{PlaneStress, PlaneStrain};
+pub use constitutive::{ElasticityTensor, HookeIsotropic};
 pub use energy::StrainEnergy;
+pub use fem::{BarElement1D, FemAssembler1D};
+pub use mohr::MohrCircle;
+pub use plane::{PlaneStrain, PlaneStress};
+pub use tensor::{StrainTensor, StressTensor};
+pub use yield_criteria::{Tresca, VonMises};
