@@ -12,6 +12,11 @@
 //! - **plane**: Plane stress and plane strain
 //! - **energy**: Energy methods (strain energy, Castigliano's theorem)
 
+#![cfg_attr(doctest, doc = include_str!("../README.md"))]
+
+mod error;
+pub use error::SolidError;
+
 pub mod beam;
 pub mod constitutive;
 pub mod energy;

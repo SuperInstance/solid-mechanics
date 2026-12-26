@@ -6,6 +6,25 @@
 use nalgebra::{Matrix3, Vector3};
 use serde::{Deserialize, Serialize};
 
+/// Eigenvalues in descending order; all NaN if the matrix is not finite or the
+/// iteration does not settle.
+fn descending_eigenvalues(m: &Matrix3<f64>) -> Vector3<f64> {
+    let unknown = Vector3::repeat(f64::NAN);
+    if m.iter().any(|x| !x.is_finite()) {
+        return unknown;
+    }
+    let scale = m.amax();
+    if scale == 0.0 {
+        return Vector3::zeros();
+    }
+    let Some(eig) = (m / scale).try_symmetric_eigen(f64::EPSILON, 1000) else {
+        return unknown;
+    };
+    let mut vals = eig.eigenvalues.data.0[0];
+    vals.sort_by(|a, b| b.total_cmp(a));
+    Vector3::new(vals[0], vals[1], vals[2]) * scale
+}
+
 /// Cauchy stress tensor — a symmetric 3×3 tensor representing the state of stress at a point.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StressTensor {
@@ -73,10 +92,7 @@ impl StressTensor {
 
     /// Principal stresses (eigenvalues of the stress tensor), returned in descending order.
     pub fn principal_stresses(&self) -> Vector3<f64> {
-        let eig = self.matrix.symmetric_eigen();
-        let mut vals = eig.eigenvalues.data.0[0];
-        vals.sort_by(|a, b| b.partial_cmp(a).unwrap());
-        Vector3::new(vals[0], vals[1], vals[2])
+        descending_eigenvalues(&self.matrix)
     }
 
     /// Maximum shear stress: τ_max = (σ₁ - σ₃) / 2
@@ -90,17 +106,17 @@ impl StressTensor {
         self.matrix * normal
     }
 
-    /// Normal stress on a plane: σ_n = n · (σ · n)
+    /// Normal stress on a plane: σ_n = n · (σ · n). `normal` need not have unit
+    /// length; a zero vector gives NaN.
     pub fn normal_stress_on_plane(&self, normal: &Vector3<f64>) -> f64 {
-        let t = self.traction(normal);
-        normal.dot(&t)
+        let n = normal / normal.norm();
+        n.dot(&self.traction(&n))
     }
 
     /// Shear stress on a plane: τ = |t - σ_n · n|
     pub fn shear_stress_on_plane(&self, normal: &Vector3<f64>) -> f64 {
-        let t = self.traction(normal);
-        let sn = self.normal_stress_on_plane(normal);
-        let tau_vec = t - sn * normal;
+        let n = normal / normal.norm();
+        let tau_vec = self.traction(&n) - self.normal_stress_on_plane(&n) * n;
         tau_vec.norm()
     }
 
@@ -152,9 +168,9 @@ impl StrainTensor {
         Self { matrix: sym }
     }
 
-    /// Create from individual components.
+    /// Create from tensor components (shear entries are ε, half of the
+    /// engineering shear γ).
     pub fn from_components(exx: f64, eyy: f64, ezz: f64, exy: f64, exz: f64, eyz: f64) -> Self {
-        // Engineering shear strain: γ = 2ε
         Self {
             matrix: Matrix3::new(exx, exy, exz, exy, eyy, eyz, exz, eyz, ezz),
         }
@@ -193,10 +209,7 @@ impl StrainTensor {
 
     /// Principal strains (eigenvalues), descending order.
     pub fn principal_strains(&self) -> Vector3<f64> {
-        let eig = self.matrix.symmetric_eigen();
-        let mut vals = eig.eigenvalues.data.0[0];
-        vals.sort_by(|a, b| b.partial_cmp(a).unwrap());
-        Vector3::new(vals[0], vals[1], vals[2])
+        descending_eigenvalues(&self.matrix)
     }
 
     /// Maximum engineering shear strain.

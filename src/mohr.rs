@@ -24,7 +24,7 @@ impl MohrCircle {
     /// Construct Mohr's circle from a 2D stress state (σ_xx, σ_yy, τ_xy).
     pub fn from_2d(sxx: f64, syy: f64, txy: f64) -> Self {
         let center = (sxx + syy) / 2.0;
-        let radius = (((sxx - syy) / 2.0).powi(2) + txy.powi(2)).sqrt();
+        let radius = ((sxx - syy) / 2.0).hypot(txy);
         let sigma1 = center + radius;
         let sigma2 = center - radius;
         let tau_max = radius;
@@ -65,8 +65,9 @@ impl MohrCircle {
     /// Stress state at a given angle θ (from x-axis) on Mohr's circle.
     /// Returns (σ_n, τ_n) at that angle.
     pub fn stress_at_angle(&self, theta: f64) -> (f64, f64) {
-        let sn = self.center + self.radius * (2.0 * theta).cos();
-        let tn = -self.radius * (2.0 * theta).sin(); // negative per Mohr convention
+        let from_principal = 2.0 * (theta - self.theta_p);
+        let sn = self.center + self.radius * from_principal.cos();
+        let tn = -self.radius * from_principal.sin(); // negative per Mohr convention
         (sn, tn)
     }
 

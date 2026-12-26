@@ -4,6 +4,7 @@ use nalgebra::{Matrix3, Matrix6, Vector6};
 use serde::{Deserialize, Serialize};
 
 use crate::tensor::{StrainTensor, StressTensor};
+use crate::SolidError;
 
 /// Isotropic linear elastic material using Hooke's law.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -15,12 +16,16 @@ pub struct HookeIsotropic {
 }
 
 impl HookeIsotropic {
-    /// Create a new isotropic elastic material.
-    pub fn new(e: f64, nu: f64) -> Self {
-        Self {
+    /// Create a new isotropic elastic material. Needs finite `e > 0` and
+    /// `-1 < nu < 0.5`. The fields are public and are not rechecked later.
+    pub fn new(e: f64, nu: f64) -> Result<Self, SolidError> {
+        if !(e.is_finite() && e > 0.0 && nu > -1.0 && nu < 0.5) {
+            return Err(SolidError::BadInput("need e > 0 and -1 < nu < 0.5"));
+        }
+        Ok(Self {
             youngs_modulus: e,
             poissons_ratio: nu,
-        }
+        })
     }
 
     /// Shear modulus: G = E / (2(1 + ν))
@@ -118,7 +123,11 @@ impl ElasticityTensor {
         Self { c }
     }
 
-    /// Create an orthotropic material from 9 independent constants.
+    /// Create an orthotropic material from 9 independent constants, in the Voigt
+    /// order `[xx, yy, zz, yz, xz, xy]`. `nu12` is the contraction in direction 2
+    /// for a pull in direction 1. Fails if the constants do not give a positive
+    /// definite compliance.
+    #[allow(clippy::too_many_arguments)]
     pub fn orthotropic(
         e1: f64,
         e2: f64,
@@ -129,63 +138,28 @@ impl ElasticityTensor {
         g12: f64,
         g13: f64,
         g23: f64,
-    ) -> Self {
-        // Build compliance first, then invert
-        let nu21 = nu12 * e2 / e1;
-        let nu31 = nu13 * e3 / e1;
-        let nu32 = nu23 * e3 / e2;
-        let delta = 1.0 - nu12 * nu21 - nu23 * nu32 - nu31 * nu13 - 2.0 * nu21 * nu32 * nu13;
-
-        let _c11 = (1.0 - nu23 * nu32) / (e2 * e3 * delta);
-        let _c22 = (1.0 - nu13 * nu31) / (e1 * e3 * delta);
-        let _c33 = (1.0 - nu12 * nu21) / (e1 * e2 * delta);
-        let _c12 = (nu21 + nu31 * nu23) / (e1 * e3 * delta);
-        let _c13 = (nu31 + nu21 * nu32) / (e1 * e2 * delta);
-        let _c23 = (nu32 + nu12 * nu31) / (e2 * e1 * delta);
-
-        // Simplified: build stiffness from compliance inversion
-        let s = Matrix6::from_row_slice(&[
-            1.0 / e1,
-            -nu12 / e1,
-            -nu13 / e1,
-            0.0,
-            0.0,
-            0.0,
-            -nu21 / e2,
-            1.0 / e2,
-            -nu23 / e2,
-            0.0,
-            0.0,
-            0.0,
-            -nu31 / e3,
-            -nu32 / e3,
-            1.0 / e3,
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-            1.0 / g12,
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-            1.0 / g13,
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-            0.0,
-            1.0 / g23,
-        ]);
-
-        Self {
-            c: s.try_inverse().unwrap_or(Matrix6::zeros()),
+    ) -> Result<Self, SolidError> {
+        let refused = SolidError::BadInput("orthotropic constants are not physical");
+        if [e1, e2, e3, g12, g13, g23]
+            .iter()
+            .any(|x| !(x.is_finite() && *x > 0.0))
+            || [nu12, nu13, nu23].iter().any(|x| !x.is_finite())
+        {
+            return Err(refused);
         }
+        let mut s = Matrix6::zeros();
+        for (k, modulus) in [e1, e2, e3, g23, g13, g12].into_iter().enumerate() {
+            s[(k, k)] = 1.0 / modulus;
+        }
+        for (i, j, value) in [(0, 1, -nu12 / e1), (0, 2, -nu13 / e1), (1, 2, -nu23 / e2)] {
+            s[(i, j)] = value;
+            s[(j, i)] = value;
+        }
+        let c = s.cholesky().ok_or(refused)?.inverse();
+        if c.iter().any(|x| !x.is_finite()) {
+            return Err(refused);
+        }
+        Ok(Self { c })
     }
 
     /// Compute stress from strain (Voigt vectors).
@@ -206,21 +180,21 @@ mod tests {
 
     #[test]
     fn test_hooke_shear_modulus() {
-        let h = HookeIsotropic::new(200e9, 0.3);
+        let h = HookeIsotropic::new(200e9, 0.3).unwrap();
         let g = 200e9 / (2.0 * 1.3);
         assert_relative_eq!(h.shear_modulus(), g);
     }
 
     #[test]
     fn test_hooke_bulk_modulus() {
-        let h = HookeIsotropic::new(200e9, 0.3);
+        let h = HookeIsotropic::new(200e9, 0.3).unwrap();
         let k = 200e9 / (3.0 * 0.4);
         assert_relative_eq!(h.bulk_modulus(), k);
     }
 
     #[test]
     fn test_hooke_roundtrip() {
-        let h = HookeIsotropic::new(200e9, 0.3);
+        let h = HookeIsotropic::new(200e9, 0.3).unwrap();
         let strain = StrainTensor::from_components(1e-3, 0.5e-3, -0.5e-3, 0.2e-3, 0.0, 0.0);
         let stress = h.stress_from_strain(&strain);
         let strain2 = h.strain_from_stress(&stress);
@@ -238,7 +212,7 @@ mod tests {
 
     #[test]
     fn test_stiffness_compliance_inverse() {
-        let h = HookeIsotropic::new(200e9, 0.3);
+        let h = HookeIsotropic::new(200e9, 0.3).unwrap();
         let c = h.stiffness_matrix_voigt();
         let s = h.compliance_matrix_voigt();
         let product = c * s;
@@ -258,6 +232,6 @@ mod tests {
             5e9, 5e9, 3e9, // G12, G13, G23
         );
         // Verify it's not zero (i.e., inversion succeeded)
-        assert!(ortho.c.norm() > 0.0);
+        assert!(ortho.unwrap().c.norm() > 0.0);
     }
 }

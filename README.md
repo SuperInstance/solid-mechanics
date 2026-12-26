@@ -13,11 +13,13 @@
 - **Plane stress and plane strain** — 2D stress-strain conversion, out-of-plane response, 3×3 stiffness matrices
 - **Energy methods** — strain energy density, Castigliano's theorem, complementary energy
 
+Input with no physical answer is refused or reported as unknown: `HookeIsotropic::new` needs `e > 0` and `-1 < nu < 0.5`, beam methods return NaN off the beam, `has_yielded` returns `None` for a non-finite stress, and the bar solver returns an error for a structure that is not held.
+
 ## Install
 
 ```toml
 [dependencies]
-solid-mechanics = "0.1.0"
+solid-mechanics = "0.2"
 ```
 
 Requires Rust 2021 edition. Depends on `nalgebra` and `serde`.
@@ -40,7 +42,7 @@ println!("Principal stresses: {:?}", sigma.principal_stresses());
 ```rust
 use solid_mechanics::{StressTensor, StrainTensor, HookeIsotropic};
 
-let steel = HookeIsotropic::new(200e9, 0.3);
+let steel = HookeIsotropic::new(200e9, 0.3).unwrap();
 let stress = StressTensor::uniaxial(100e6);
 let strain = steel.strain_from_stress(&stress);
 ```
@@ -87,4 +89,4 @@ println!("Safety factor: {}", vm.safety_factor(&stress));
 
 ## License
 
-MIT OR Apache-2.0
+MIT
