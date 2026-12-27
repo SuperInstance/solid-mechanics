@@ -79,9 +79,8 @@ impl PlaneStrain {
         let e = self.material.youngs_modulus;
         let nu = self.material.poissons_ratio;
         let g = self.material.shear_modulus();
-        let factor = (1.0 + nu) * (1.0 - 2.0 * nu);
-        let exx = ((1.0 - nu) * sxx - nu * syy) / (e * factor / (1.0 + nu));
-        let eyy = ((1.0 - nu) * syy - nu * sxx) / (e * factor / (1.0 + nu));
+        let exx = (1.0 + nu) * ((1.0 - nu) * sxx - nu * syy) / e;
+        let eyy = (1.0 + nu) * ((1.0 - nu) * syy - nu * sxx) / e;
         let gxy = txy / g;
         (exx, eyy, gxy)
     }
@@ -123,7 +122,7 @@ mod tests {
 
     #[test]
     fn test_plane_stress_roundtrip() {
-        let mat = HookeIsotropic::new(200e9, 0.3);
+        let mat = HookeIsotropic::new(200e9, 0.3).unwrap();
         let ps = PlaneStress::new(mat);
         let (sxx, syy, txy) = (100e6, 50e6, 20e6);
         let (exx, eyy, gxy) = ps.strain_from_stress_2d(sxx, syy, txy);
@@ -135,7 +134,7 @@ mod tests {
 
     #[test]
     fn test_plane_strain_out_of_plane() {
-        let mat = HookeIsotropic::new(200e9, 0.3);
+        let mat = HookeIsotropic::new(200e9, 0.3).unwrap();
         let pe = PlaneStrain::new(mat);
         let s_zz = pe.out_of_plane_stress(100e6, 50e6);
         assert_relative_eq!(s_zz, 0.3 * 150e6);
@@ -143,7 +142,7 @@ mod tests {
 
     #[test]
     fn test_plane_stress_out_of_plane_strain() {
-        let mat = HookeIsotropic::new(200e9, 0.3);
+        let mat = HookeIsotropic::new(200e9, 0.3).unwrap();
         let ps = PlaneStress::new(mat);
         let e_zz = ps.out_of_plane_strain(100e6, 50e6);
         assert_relative_eq!(e_zz, -0.3 * 150e6 / 200e9);
@@ -151,7 +150,7 @@ mod tests {
 
     #[test]
     fn test_plane_stress_stiffness_symmetry() {
-        let mat = HookeIsotropic::new(200e9, 0.3);
+        let mat = HookeIsotropic::new(200e9, 0.3).unwrap();
         let ps = PlaneStress::new(mat);
         let c = ps.stiffness_matrix_2d();
         assert_relative_eq!(c[0][1], c[1][0]);

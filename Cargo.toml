@@ -1,8 +1,9 @@
 [package]
 name = "solid-mechanics"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
-license = "MIT OR Apache-2.0"
+license = "MIT"
+exclude = ["AGENT.md", "memory/", ".github/"]
 description = "Solid mechanics in Rust — stress/strain tensors, beam theory, FEM basics, yield criteria, energy methods"
 repository = "https://github.com/SuperInstance/solid-mechanics"
 

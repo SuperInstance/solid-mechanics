@@ -3,6 +3,10 @@
 use crate::tensor::StressTensor;
 use serde::{Deserialize, Serialize};
 
+fn yielded(value: f64, limit: f64) -> Option<bool> {
+    (!value.is_nan() && limit.is_finite() && limit > 0.0).then_some(value >= limit)
+}
+
 /// Von Mises yield criterion.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VonMises {
@@ -21,9 +25,10 @@ impl VonMises {
         stress.von_mises()
     }
 
-    /// Check if the stress state has yielded.
-    pub fn has_yielded(&self, stress: &StressTensor) -> bool {
-        Self::equivalent_stress(stress) >= self.yield_stress
+    /// Whether the stress state has yielded; `None` if the stress is not finite
+    /// or the yield stress is not a positive number.
+    pub fn has_yielded(&self, stress: &StressTensor) -> Option<bool> {
+        yielded(Self::equivalent_stress(stress), self.yield_stress)
     }
 
     /// Safety factor: σ_y / σ_vm
@@ -47,7 +52,9 @@ pub struct Tresca {
 impl Tresca {
     /// Create from tensile yield stress: τ_y = σ_y / 2.
     pub fn from_tensile(yield_stress: f64) -> Self {
-        Self { yield_stress_shear: yield_stress / 2.0 }
+        Self {
+            yield_stress_shear: yield_stress / 2.0,
+        }
     }
 
     /// Create from shear yield stress directly.
@@ -60,9 +67,10 @@ impl Tresca {
         stress.max_shear()
     }
 
-    /// Check if yielded: τ_max ≥ τ_y
-    pub fn has_yielded(&self, stress: &StressTensor) -> bool {
-        Self::max_shear(stress) >= self.yield_stress_shear
+    /// Check if yielded: τ_max ≥ τ_y. `None` as for
+    /// [`VonMises::has_yielded`].
+    pub fn has_yielded(&self, stress: &StressTensor) -> Option<bool> {
+        yielded(Self::max_shear(stress), self.yield_stress_shear)
     }
 
     /// Safety factor: τ_y / τ_max
@@ -101,8 +109,8 @@ mod tests {
         let vm = VonMises::new(250e6);
         let safe = StressTensor::uniaxial(200e6);
         let yielded = StressTensor::uniaxial(300e6);
-        assert!(!vm.has_yielded(&safe));
-        assert!(vm.has_yielded(&yielded));
+        assert_eq!(vm.has_yielded(&safe), Some(false));
+        assert_eq!(vm.has_yielded(&yielded), Some(true));
     }
 
     #[test]
@@ -132,8 +140,8 @@ mod tests {
         let tresca = Tresca::from_tensile(250e6);
         let safe = StressTensor::uniaxial(200e6);
         let yielded = StressTensor::uniaxial(300e6);
-        assert!(!tresca.has_yielded(&safe));
-        assert!(tresca.has_yielded(&yielded));
+        assert_eq!(tresca.has_yielded(&safe), Some(false));
+        assert_eq!(tresca.has_yielded(&yielded), Some(true));
     }
 
     #[test]

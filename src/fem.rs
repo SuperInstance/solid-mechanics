@@ -3,6 +3,11 @@
 use nalgebra::DMatrix;
 use serde::{Deserialize, Serialize};
 
+use crate::SolidError;
+
+/// Largest node count for the dense matrices.
+pub const MAX_NODES: usize = 5000;
+
 /// A 1D two-node bar element with constant cross-section.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BarElement1D {
@@ -19,7 +24,12 @@ pub struct BarElement1D {
 impl BarElement1D {
     /// Create a new 1D bar element.
     pub fn new(e: f64, a: f64, length: f64, node_i: usize, node_j: usize) -> Self {
-        Self { e, a, length, nodes: [node_i, node_j] }
+        Self {
+            e,
+            a,
+            length,
+            nodes: [node_i, node_j],
+        }
     }
 
     /// Element stiffness: k = EA/L
@@ -62,7 +72,10 @@ pub struct FemAssembler1D {
 impl FemAssembler1D {
     /// Create a new assembler with a given number of nodes.
     pub fn new(num_nodes: usize) -> Self {
-        Self { num_nodes, elements: Vec::new() }
+        Self {
+            num_nodes,
+            elements: Vec::new(),
+        }
     }
 
     /// Add an element.
@@ -70,8 +83,51 @@ impl FemAssembler1D {
         self.elements.push(element);
     }
 
-    /// Create a uniform bar discretized into n elements.
+    /// Every element joins nodes that exist and has positive finite stiffness.
+    fn check(&self) -> Result<(), SolidError> {
+        if self.num_nodes > MAX_NODES {
+            return Err(SolidError::TooLarge);
+        }
+        for elem in &self.elements {
+            if elem.nodes.iter().any(|&n| n >= self.num_nodes) {
+                return Err(SolidError::BadInput("element node out of range"));
+            }
+            if ![elem.e, elem.a, elem.length, elem.stiffness()]
+                .iter()
+                .all(|v| v.is_finite() && *v > 0.0)
+            {
+                return Err(SolidError::BadInput(
+                    "element needs positive finite e, a and length",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether every node is joined, through elements, to a fixed node.
+    fn is_held(&self, fixed_nodes: &[usize]) -> bool {
+        let mut neighbours = vec![Vec::new(); self.num_nodes];
+        for elem in &self.elements {
+            let [i, j] = elem.nodes;
+            neighbours[i].push(j);
+            neighbours[j].push(i);
+        }
+        let mut held = vec![false; self.num_nodes];
+        let mut todo = fixed_nodes.to_vec();
+        while let Some(n) = todo.pop() {
+            if !std::mem::replace(&mut held[n], true) {
+                todo.extend(&neighbours[n]);
+            }
+        }
+        held.iter().all(|&h| h)
+    }
+
+    /// Create a uniform bar discretized into n elements. With `n_elements` zero
+    /// or above [`MAX_NODES`] there are no elements and `solve` fails.
     pub fn uniform_bar(e: f64, a: f64, total_length: f64, n_elements: usize) -> Self {
+        if n_elements == 0 || n_elements >= MAX_NODES {
+            return Self::new(if n_elements == 0 { 1 } else { MAX_NODES + 1 });
+        }
         let n_nodes = n_elements + 1;
         let le = total_length / n_elements as f64;
         let mut assembler = Self::new(n_nodes);
@@ -82,14 +138,14 @@ impl FemAssembler1D {
     }
 
     /// Assemble the global stiffness matrix.
-    pub fn assemble_global_stiffness(&self) -> DMatrix<f64> {
+    pub fn assemble_global_stiffness(&self) -> Result<DMatrix<f64>, SolidError> {
+        self.check()?;
         let n = self.num_nodes;
         let mut k_global = DMatrix::zeros(n, n);
 
         for elem in &self.elements {
             let ke = elem.local_stiffness_matrix();
-            let ni = elem.nodes[0];
-            let nj = elem.nodes[1];
+            let [ni, nj] = elem.nodes;
 
             k_global[(ni, ni)] += ke[0][0];
             k_global[(ni, nj)] += ke[0][1];
@@ -97,23 +153,33 @@ impl FemAssembler1D {
             k_global[(nj, nj)] += ke[1][1];
         }
 
-        k_global
+        Ok(k_global)
     }
 
     /// Apply boundary conditions by removing fixed DOFs.
     /// `fixed_nodes` contains indices of nodes with zero displacement.
     /// `forces` is the full force vector.
     /// Returns (reduced stiffness, reduced force vector, mapping from free DOF to global DOF).
+    #[allow(clippy::type_complexity)]
     pub fn apply_boundary_conditions(
         &self,
         k_global: &DMatrix<f64>,
         forces: &[f64],
         fixed_nodes: &[usize],
-    ) -> (DMatrix<f64>, Vec<f64>, Vec<usize>) {
+    ) -> Result<(DMatrix<f64>, Vec<f64>, Vec<usize>), SolidError> {
+        let n = self.num_nodes;
+        if n > MAX_NODES {
+            return Err(SolidError::TooLarge);
+        }
+        if k_global.shape() != (n, n) || forces.len() != n || forces.iter().any(|f| !f.is_finite())
+        {
+            return Err(SolidError::BadInput("need one finite force per node"));
+        }
+        if fixed_nodes.iter().any(|&i| i >= n) {
+            return Err(SolidError::BadInput("fixed node out of range"));
+        }
         let fixed_set: std::collections::HashSet<usize> = fixed_nodes.iter().cloned().collect();
-        let free_dofs: Vec<usize> = (0..self.num_nodes)
-            .filter(|i| !fixed_set.contains(i))
-            .collect();
+        let free_dofs: Vec<usize> = (0..n).filter(|i| !fixed_set.contains(i)).collect();
 
         let nf = free_dofs.len();
         let mut k_reduced = DMatrix::zeros(nf, nf);
@@ -126,21 +192,26 @@ impl FemAssembler1D {
             }
         }
 
-        (k_reduced, f_reduced, free_dofs)
+        Ok((k_reduced, f_reduced, free_dofs))
     }
 
     /// Solve the FEM system for displacements.
     /// Returns the full displacement vector (including zeros at fixed nodes).
-    pub fn solve(
-        &self,
-        forces: &[f64],
-        fixed_nodes: &[usize],
-    ) -> Option<Vec<f64>> {
-        let k_global = self.assemble_global_stiffness();
-        let (k_red, f_red, free_dofs) = self.apply_boundary_conditions(&k_global, forces, fixed_nodes);
+    /// Forces at fixed nodes go straight into the support.
+    pub fn solve(&self, forces: &[f64], fixed_nodes: &[usize]) -> Result<Vec<f64>, SolidError> {
+        let k_global = self.assemble_global_stiffness()?;
+        let (k_red, f_red, free_dofs) =
+            self.apply_boundary_conditions(&k_global, forces, fixed_nodes)?;
+        if !self.is_held(fixed_nodes) {
+            return Err(SolidError::Singular);
+        }
 
         // Solve K_red * u_red = f_red
-        let u_red = k_red.lu().solve(&nalgebra::DVector::from_vec(f_red))?;
+        let u_red = k_red
+            .lu()
+            .solve(&nalgebra::DVector::from_vec(f_red))
+            .filter(|u| u.iter().all(|x| x.is_finite()))
+            .ok_or(SolidError::Singular)?;
 
         // Reconstruct full displacement vector
         let mut u_full = vec![0.0; self.num_nodes];
@@ -148,37 +219,53 @@ impl FemAssembler1D {
             u_full[dof] = u_red[i];
         }
 
-        Some(u_full)
+        Ok(u_full)
+    }
+
+    /// The two end displacements of an element.
+    fn ends(&self, elem: &BarElement1D, u: &[f64]) -> Result<(f64, f64), SolidError> {
+        match (u.get(elem.nodes[0]), u.get(elem.nodes[1])) {
+            (Some(&i), Some(&j)) if u.len() == self.num_nodes => Ok((i, j)),
+            _ => Err(SolidError::BadInput("need one displacement per node")),
+        }
     }
 
     /// Compute element stresses from the full displacement vector.
-    pub fn element_stresses(&self, displacements: &[f64]) -> Vec<f64> {
-        self.elements.iter().map(|elem| {
-            let ui = displacements[elem.nodes[0]];
-            let uj = displacements[elem.nodes[1]];
-            elem.axial_stress(ui, uj)
-        }).collect()
+    pub fn element_stresses(&self, displacements: &[f64]) -> Result<Vec<f64>, SolidError> {
+        self.elements
+            .iter()
+            .map(|elem| {
+                let (ui, uj) = self.ends(elem, displacements)?;
+                Ok(elem.axial_stress(ui, uj))
+            })
+            .collect()
     }
 
     /// Compute total strain energy.
-    pub fn total_strain_energy(&self, displacements: &[f64]) -> f64 {
-        self.elements.iter().map(|elem| {
-            let ui = displacements[elem.nodes[0]];
-            let uj = displacements[elem.nodes[1]];
-            elem.strain_energy(ui, uj)
-        }).sum()
+    pub fn total_strain_energy(&self, displacements: &[f64]) -> Result<f64, SolidError> {
+        self.elements
+            .iter()
+            .map(|elem| {
+                let (ui, uj) = self.ends(elem, displacements)?;
+                Ok(elem.strain_energy(ui, uj))
+            })
+            .sum()
     }
 
-    /// Verify equilibrium: K * u = F (external force check).
+    /// The norm of K·u − F over all nodes. It is zero only if `forces` includes
+    /// the support reactions at the fixed nodes.
     pub fn check_equilibrium(
         &self,
         displacements: &[f64],
         forces: &[f64],
-    ) -> f64 {
-        let k = self.assemble_global_stiffness();
+    ) -> Result<f64, SolidError> {
+        let k = self.assemble_global_stiffness()?;
+        if displacements.len() != self.num_nodes || forces.len() != self.num_nodes {
+            return Err(SolidError::BadInput("need one value per node"));
+        }
         let u = nalgebra::DVector::from_vec(displacements.to_vec());
         let f = nalgebra::DVector::from_vec(forces.to_vec());
-        (k * u - f).norm()
+        Ok((k * u - f).norm())
     }
 }
 
@@ -242,7 +329,7 @@ mod tests {
         let mut forces = vec![0.0; 6];
         forces[5] = f;
         let u = fem.solve(&forces, &[0]).unwrap();
-        let stresses = fem.element_stresses(&u);
+        let stresses = fem.element_stresses(&u).unwrap();
         // All elements should have same stress: σ = F/A
         let expected_stress = f / a;
         for &s in &stresses {
@@ -260,7 +347,7 @@ mod tests {
         let mut forces = vec![0.0; 11];
         forces[10] = f;
         let u = fem.solve(&forces, &[0]).unwrap();
-        let se = fem.total_strain_energy(&u);
+        let se = fem.total_strain_energy(&u).unwrap();
         // Strain energy = 0.5 * F * δ = 0.5 * F * FL/(EA) = F²L/(2EA)
         let expected = f * f * l / (2.0 * e * a);
         assert_relative_eq!(se, expected, epsilon = 1e-2);
@@ -278,7 +365,7 @@ mod tests {
         let u = fem.solve(&forces, &[0]).unwrap();
 
         // Verify K*u = F at free DOFs only (skip fixed DOF 0)
-        let k = fem.assemble_global_stiffness();
+        let k = fem.assemble_global_stiffness().unwrap();
         for i in 1..5 {
             let mut ku_i = 0.0_f64;
             for j in 0..5 {

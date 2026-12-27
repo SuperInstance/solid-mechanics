@@ -11,25 +11,12 @@ pub struct EulerBernoulliBeam {
     pub i: f64,
     /// Beam length (m)
     pub length: f64,
-    /// Applied loads
-    pub loads: Vec<BeamLoad>,
-}
-
-/// A load applied to the beam.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub enum BeamLoad {
-    /// Point load: (magnitude in N, position along beam in m)
-    Point { p: f64, a: f64 },
-    /// Uniformly distributed load: (magnitude in N/m, starts at, ends at)
-    Distributed { w: f64, a_start: f64, a_end: f64 },
-    /// Point moment: (magnitude in N·m, position along beam in m)
-    Moment { m: f64, a: f64 },
 }
 
 impl EulerBernoulliBeam {
     /// Create a new simply-supported beam.
     pub fn new(e: f64, i: f64, length: f64) -> Self {
-        Self { e, i, length, loads: Vec::new() }
+        Self { e, i, length }
     }
 
     /// Flexural rigidity EI.
@@ -37,31 +24,23 @@ impl EulerBernoulliBeam {
         self.e * self.i
     }
 
-    /// Add a point load.
-    pub fn with_point_load(mut self, p: f64, a: f64) -> Self {
-        self.loads.push(BeamLoad::Point { p, a });
-        self
-    }
-
-    /// Add a uniformly distributed load.
-    pub fn with_distributed_load(mut self, w: f64, a_start: f64, a_end: f64) -> Self {
-        self.loads.push(BeamLoad::Distributed { w, a_start, a_end });
-        self
-    }
-
-    /// Add a point moment.
-    pub fn with_moment(mut self, m: f64, a: f64) -> Self {
-        self.loads.push(BeamLoad::Moment { m, a });
-        self
+    /// True when the beam is physical and every position lies on it. Methods
+    /// given a position off the beam, or a beam without positive `e`, `i` and
+    /// `length`, return NaN.
+    fn holds(&self, positions: &[f64]) -> bool {
+        [self.e, self.i, self.length]
+            .iter()
+            .all(|v| v.is_finite() && *v > 0.0)
+            && positions.iter().all(|x| (0.0..=self.length).contains(x))
     }
 
     /// Deflection at position x for a simply-supported beam with a single centered point load P.
-    /// v(x) = Px(L² - 4a²)/(48EI) for a = L/2
-    /// General: v(x) = Pb(L² - b²)^(1/2) x / (9√3 EI L) for max deflection
-    ///
-    /// For a simply supported beam with point load P at distance a from left support:
-    /// v(x) = Pb/(6LEI) * [L²/b - b²)x - x³/L] for x ≤ a  (simplified version)
+    /// For a point load P at distance a from the left support, with b = L - a:
+    /// v(x) = Pbx(L² - b² - x²)/(6LEI) for x ≤ a, mirrored for x > a.
     pub fn deflection_simply_supported_point(&self, x: f64, p: f64, a: f64) -> f64 {
+        if !self.holds(&[x, a]) {
+            return f64::NAN;
+        }
         let l = self.length;
         let ei = self.flexural_rigidity();
         let b = l - a;
@@ -76,6 +55,9 @@ impl EulerBernoulliBeam {
     /// Maximum deflection for a simply-supported beam with centered point load P.
     /// δ_max = PL³ / (48EI)
     pub fn max_deflection_centered_point(&self, p: f64) -> f64 {
+        if !self.holds(&[]) {
+            return f64::NAN;
+        }
         let l = self.length;
         let ei = self.flexural_rigidity();
         p * l.powi(3) / (48.0 * ei)
@@ -84,6 +66,9 @@ impl EulerBernoulliBeam {
     /// Bending moment at position x for a simply-supported beam with point load P at a.
     /// M(x) = Pb·x/L for x ≤ a, M(x) = Pa(L-x)/L for x > a
     pub fn bending_moment_simply_supported_point(&self, x: f64, p: f64, a: f64) -> f64 {
+        if !self.holds(&[x, a]) {
+            return f64::NAN;
+        }
         let l = self.length;
         let b = l - a;
         if x <= a {
@@ -95,6 +80,9 @@ impl EulerBernoulliBeam {
 
     /// Shear force at position x for a simply-supported beam with point load P at a.
     pub fn shear_force_simply_supported_point(&self, x: f64, p: f64, a: f64) -> f64 {
+        if !self.holds(&[x, a]) {
+            return f64::NAN;
+        }
         let l = self.length;
         let b = l - a;
         if x < a {
@@ -106,6 +94,9 @@ impl EulerBernoulliBeam {
 
     /// Maximum bending moment (at load point) for simply-supported beam with point load at a.
     pub fn max_bending_moment_point(&self, p: f64, a: f64) -> f64 {
+        if !self.holds(&[a]) {
+            return f64::NAN;
+        }
         let l = self.length;
         let b = l - a;
         p * a * b / l
@@ -114,6 +105,9 @@ impl EulerBernoulliBeam {
     /// Deflection at position x for a cantilever beam with point load P at the free end.
     /// v(x) = P/(6EI) * (3Lx² - x³)
     pub fn deflection_cantilever_point_end(&self, x: f64, p: f64) -> f64 {
+        if !self.holds(&[x]) {
+            return f64::NAN;
+        }
         let l = self.length;
         let ei = self.flexural_rigidity();
         p / (6.0 * ei) * (3.0 * l * x * x - x.powi(3))
@@ -121,6 +115,9 @@ impl EulerBernoulliBeam {
 
     /// Maximum deflection of cantilever with end point load: δ = PL³ / (3EI)
     pub fn max_deflection_cantilever_point_end(&self, p: f64) -> f64 {
+        if !self.holds(&[]) {
+            return f64::NAN;
+        }
         let l = self.length;
         let ei = self.flexural_rigidity();
         p * l.powi(3) / (3.0 * ei)
@@ -129,6 +126,9 @@ impl EulerBernoulliBeam {
     /// Bending moment at position x for cantilever with end point load.
     /// M(x) = P(L - x)
     pub fn bending_moment_cantilever_point_end(&self, x: f64, p: f64) -> f64 {
+        if !self.holds(&[x]) {
+            return f64::NAN;
+        }
         let l = self.length;
         p * (l - x)
     }
@@ -136,6 +136,9 @@ impl EulerBernoulliBeam {
     /// Deflection at position x for a cantilever with uniformly distributed load w (N/m).
     /// v(x) = w/(24EI) * (x⁴ - 4Lx³ + 6L²x²)
     pub fn deflection_cantilever_udl(&self, x: f64, w: f64) -> f64 {
+        if !self.holds(&[x]) {
+            return f64::NAN;
+        }
         let l = self.length;
         let ei = self.flexural_rigidity();
         w / (24.0 * ei) * (x.powi(4) - 4.0 * l * x.powi(3) + 6.0 * l * l * x * x)
@@ -143,6 +146,9 @@ impl EulerBernoulliBeam {
 
     /// Max deflection of cantilever with UDL: δ = wL⁴/(8EI)
     pub fn max_deflection_cantilever_udl(&self, w: f64) -> f64 {
+        if !self.holds(&[]) {
+            return f64::NAN;
+        }
         let l = self.length;
         let ei = self.flexural_rigidity();
         w * l.powi(4) / (8.0 * ei)
@@ -161,6 +167,9 @@ impl EulerBernoulliBeam {
     /// Reaction forces for simply-supported beam with point load P at a.
     /// Returns (R_left, R_right).
     pub fn reactions_simply_supported_point(&self, p: f64, a: f64) -> (f64, f64) {
+        if !self.holds(&[a]) {
+            return (f64::NAN, f64::NAN);
+        }
         let l = self.length;
         let b = l - a;
         (p * b / l, p * a / l)
