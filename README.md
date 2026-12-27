@@ -87,6 +87,15 @@ println!("Von Mises equivalent: {}", VonMises::equivalent_stress(&stress));
 println!("Safety factor: {}", vm.safety_factor(&stress));
 ```
 
+## Limitations
+
+This is a 0.x research-grade crate: the API may change between minor versions, and it has not been independently audited. Where results are numerical, they are computed in floating point with tolerances, so validate against your own references before relying on them in production.
+
+## Links
+
+- API docs: https://docs.rs/solid-mechanics
+- crates.io: https://crates.io/crates/solid-mechanics
+
 ## License
 
 MIT
