@@ -7,6 +7,11 @@ exclude = ["AGENT.md", "memory/", ".github/"]
 description = "Solid mechanics in Rust — stress/strain tensors, beam theory, FEM basics, yield criteria, energy methods"
 repository = "https://github.com/SuperInstance/solid-mechanics"
 
+homepage = "https://github.com/SuperInstance/solid-mechanics"
+documentation = "https://docs.rs/solid-mechanics"
+readme = "README.md"
+keywords = ["solid", "mechanics", "math", "algorithms"]
+categories = ["mathematics", "algorithms"]
 [dependencies]
 nalgebra = { version = "0.33", features = ["serde-serialize"] }
 serde = { version = "1", features = ["derive"] }
